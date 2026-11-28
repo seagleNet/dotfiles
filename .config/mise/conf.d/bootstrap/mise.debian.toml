@@ -5,9 +5,12 @@
 [tools]
 ast-grep = "latest"
 bat = "latest"
+claude = "latest"
+codex = "latest"
 eza = "latest"
 fd = "latest"
 fzf = "latest"
+gh = "latest"
 glab = "latest"
 go = "latest"
 lazygit = "latest"
