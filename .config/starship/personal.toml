@@ -1,0 +1,23 @@
+# Personal starship settings, merged over `starship preset nerd-font-symbols`
+# into ~/.config/starship.toml by `update-starship`. Edit this file, not the
+# generated one. Values here win over the preset.
+
+[username]
+show_always = true
+format = "[$user]($style)"
+
+[hostname]
+ssh_only = false
+format = "@[$hostname]($style):"
+
+[kubernetes]
+disabled = false
+format = " [$symbol$context/$namespace ]($style)"
+symbol = "󰠳 "
+
+[[kubernetes.contexts]]
+context_pattern = "gke_(?<project>[^_]+)_(?<location>[^_]+)_(?<name>[^_]+)"
+context_alias = "$name"
+
+[gcloud]
+disabled = true
