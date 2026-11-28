@@ -21,8 +21,8 @@ complete -c dot -n __fish_use_subcommand -a setup -d 'Install fisher and omarchy
 complete -c dot -n __fish_use_subcommand -a ai-commit -d 'Commit staged changes with a message by Claude'
 complete -c dot -n __fish_use_subcommand -a secrets -d 'Sync private files with Bitwarden'
 
-complete -c dot -n '__fish_seen_subcommand_from secrets secret; and not __fish_seen_subcommand_from add list ls pull push rm remove status st' \
-    -a 'add list pull push rm status'
+complete -c dot -n '__fish_seen_subcommand_from secrets secret; and not __fish_seen_subcommand_from add list ls lock pull push rm remove status st' \
+    -a 'add list lock pull push rm status'
 complete -c dot -n '__fish_seen_subcommand_from secrets secret; and __fish_seen_subcommand_from list ls pull push rm remove status st' \
     -a '(__dot_secret_names)'
 complete -c dot -n '__fish_seen_subcommand_from secrets secret; and __fish_seen_subcommand_from rm remove' \

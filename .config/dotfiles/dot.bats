@@ -171,12 +171,14 @@ fake_bw() {
 [[ $1 == serve ]] || exit 99
 echo $$ >>"$HOME/bw-started"
 exec python3 -I -c '
-import json, socketserver, sys
+import json, os, socketserver, sys
 from http.server import BaseHTTPRequestHandler
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def reply(self):
+        with open(os.environ["HOME"] + "/bw-requests", "a") as log:
+            log.write(self.path + "\n")
         data = {"template": {"status": "unlocked"}} if self.path == "/status" else {"data": []}
         body = json.dumps({"success": True, "data": data}).encode()
         self.send_response(200)
@@ -218,6 +220,23 @@ bw_dir() { echo "$XDG_RUNTIME_DIR/dot-bw-$UID"; }
     run timeout 20 "$DOT" secrets status
     [ "$status" -eq 0 ]
     [ "$(wc -l <"$HOME/bw-started")" -eq 2 ]
+}
+
+@test "secrets lock: locks and stops a running server, never starts one" {
+    fake_bw
+    run "$DOT" secrets lock
+    [ "$status" -eq 0 ]
+    [[ $output == *"nothing to lock"* ]]
+    [ ! -e "$HOME/bw-started" ]
+
+    run timeout 20 "$DOT" secrets status
+    [ "$status" -eq 0 ]
+    run "$DOT" secrets lock
+    [ "$status" -eq 0 ]
+    [[ $output == *"locked the vault and stopped bw serve"* ]]
+    grep -qx /lock "$HOME/bw-requests"
+    [ ! -S "$(bw_dir)/bw.sock" ]
+    ! kill -0 "$(cat "$HOME/bw-started")" 2>/dev/null
 }
 
 @test "bw serve: refuses a socket directory that isn't a private one of ours" {

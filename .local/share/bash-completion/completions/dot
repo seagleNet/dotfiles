@@ -8,7 +8,7 @@ _dot() {
     case ${COMP_WORDS[1]} in
     secrets | secret)
         if ((COMP_CWORD == 2)); then
-            mapfile -t COMPREPLY < <(compgen -W "add list pull push rm status" -- "$cur")
+            mapfile -t COMPREPLY < <(compgen -W "add list lock pull push rm status" -- "$cur")
         elif [[ ${COMP_WORDS[2]} == add ]]; then
             # dot secrets add <name> <file>: complete the file after the name
             ((COMP_CWORD == 4)) || return

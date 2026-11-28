@@ -14,6 +14,7 @@
 #                         sync private files with Bitwarden secure notes; the
 #                         vault stays unlocked for DOT_BW_IDLE seconds (300)
 #                         after the last use
+#   dot secrets lock      lock it and stop bw serve now
 #   dot secrets list [name...]
 #                         configured secrets and whether the files exist locally
 #   dot secrets status [name...]
@@ -709,6 +710,29 @@ secrets_rm() {
     warn "file ~/$rel is no longer excluded from git, delete it or keep it out of 'dot add'"
 }
 
+# dot secrets lock: lock and stop the cached bw serve now instead of after
+# DOT_BW_IDLE. Never starts one.
+secrets_lock() {
+    (($# == 0)) || die "usage: dot secrets lock"
+    if ! curl -fs "${BW_CURL[@]}" "$BW_BASE/status" >/dev/null 2>&1; then
+        info "no cached bw serve, nothing to lock"
+        return
+    fi
+    # lock first, so the key is gone even if the server doesn't stop
+    api POST /lock >/dev/null
+    # without the idle mark its watchdog stops it within a second (bw_idle)
+    rm -f "$BW_DIR/last"
+    local i
+    for ((i = 0; i < 50; i++)); do
+        if [[ ! -S $BW_DIR/bw.sock ]]; then
+            info "locked the vault and stopped bw serve"
+            return
+        fi
+        sleep 0.1
+    done
+    warn "locked the vault, but bw serve is still running"
+}
+
 cmd_secrets() {
     local action="${1:-status}"
     shift || true
@@ -718,12 +742,12 @@ cmd_secrets() {
         st) action=status ;;
     esac
     case $action in
-        add | rm | status)
+        add | lock | rm | status)
             "secrets_$action" "$@"
             return
             ;;
         list | pull | push) ;;
-        *) die "usage: dot secrets list|pull|push|status [name...] | add <name> <file> | rm [--keep-vault] <name>" ;;
+        *) die "usage: dot secrets list|pull|push|status [name...] | add <name> <file> | rm [--keep-vault] <name> | lock" ;;
     esac
     local entry name path
     select_secrets "$@"
