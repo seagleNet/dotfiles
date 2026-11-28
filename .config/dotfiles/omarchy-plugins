@@ -1,3 +1,7 @@
 # Omarchy shell plugins installed by `dot setup` (config lives in omarchy/shell.json)
 https://github.com/RohitKaushal7/omarchy-sysstats.git
 https://github.com/IM0001GT/omarchy-screens.git
+https://github.com/alexdont/battery-limiter.git
+https://github.com/jankeesvw/omasweeper.git
+https://github.com/seagleNet/omarchy-power-saver.git
+https://github.com/seagleNet/omarchy-tminus.git
