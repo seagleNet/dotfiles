@@ -82,6 +82,8 @@ bitwarden = "latest"
 # Debian: only what's fine at Debian's pace, the rest is in mise.debian.toml
 "apt:bats" = "latest"
 "apt:black" = "latest"
+# column, for dot secrets list/status; util-linux has it on Arch
+"apt:bsdextrautils" = "latest"
 "apt:build-essential" = "latest"
 "apt:chafa" = "latest"
 "apt:clang" = "latest"

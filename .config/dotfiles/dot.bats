@@ -116,6 +116,14 @@ secrets() { printf '%s\n' "$@" >"$HOME/.config/dotfiles/secrets"; }
     grep -qx /.aws/credentials "$DOT_DIR/info/exclude"
 }
 
+@test "secrets list: columns fit the longest name" {
+    secrets 'ssh .ssh/config' 'ssh-key-google_compute_engine .ssh/google_compute_engine'
+    run "$DOT" secrets list
+    [ "$status" -eq 0 ]
+    # FILE starts at the same offset on every line
+    [ "$(awk '{ print index($0, $2) }' <<<"$output" | sort -u | wc -l)" -eq 1 ]
+}
+
 @test "secrets rm: unknown name changes nothing" {
     secrets 'ssh .ssh/config'
     run "$DOT" secrets rm --keep-vault nope
