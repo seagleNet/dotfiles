@@ -30,6 +30,15 @@ jobs:
         sc -s bash .local/share/bash-completion/completions/dot .aliases .bashrc
         sc -s sh .profile .config/shell/path.sh
 
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install bats
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq bats
+    - name: Run dot tests
+      run: bats .config/dotfiles/dot.bats
+
   fish:
     runs-on: ubuntu-latest
     steps:
