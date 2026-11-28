@@ -11,7 +11,9 @@
 #                         commit the staged changes with a message written by
 #                         Claude in the style of the log, opened for review
 #   dot secrets pull|push [name...]
-#                         sync private files with Bitwarden secure notes
+#                         sync private files with Bitwarden secure notes; the
+#                         vault stays unlocked for DOT_BW_IDLE seconds (300)
+#                         after the last use
 #   dot secrets list [name...]
 #                         configured secrets and whether the files exist locally
 #   dot secrets status [name...]
@@ -279,37 +281,87 @@ cmd_setup() {
     build_starship
 }
 
-# All vault access goes through one `bw serve` process per dot run: every bw
-# invocation costs ~1-5s (node startup, reading and decrypting the vault),
-# requests to a running server ~20ms. It listens on a unix socket in a private
-# 0700 directory, so only this user can reach it. No TCP fallback: bw serve has
-# no auth, so a port would open the unlocked vault to every local process.
+# All vault access goes through `bw serve`: every bw invocation costs ~1-5s
+# (node startup, reading and decrypting the vault), requests to a running
+# server ~20ms. It listens on a unix socket in a private 0700 directory, so
+# only this user can reach it. No TCP fallback: bw serve has no auth, so a port
+# would open the unlocked vault to every local process.
+#
+# The server outlives the run that started it, so the next runs reuse it and
+# don't ask for the master password again. It stops once nothing used it for
+# $DOT_BW_IDLE seconds; until then every process of this user can read the
+# vault through the socket, as with a cached ssh-agent key.
+DOT_BW_IDLE=${DOT_BW_IDLE:-300}
+BW_DIR="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dot-bw-$UID"
+# bw serve rejects Host headers it doesn't expect, even on a socket
+BW_CURL=(--unix-socket "$BW_DIR/bw.sock" -H "Host: localhost:8087")
+BW_BASE=http://localhost
+
 bw_start() {
-    BW_DIR=$(mktemp -d -p "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}" dot-bw.XXXXXX)
-    trap bw_stop EXIT
+    [[ $DOT_BW_IDLE =~ ^[1-9][0-9]*$ ]] || die "DOT_BW_IDLE must be seconds > 0, not '$DOT_BW_IDLE'"
+    trap on_exit EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    mkdir -p -m 700 "$BW_DIR"
+    # without XDG_RUNTIME_DIR it's in /tmp, where another user could make it first
+    [[ -d $BW_DIR && ! -L $BW_DIR && -O $BW_DIR ]] || die "$BW_DIR isn't a directory of yours"
+    chmod 700 "$BW_DIR"
 
-    bw_serve_socket && return
-    # bw serve refuses to start while logged out. Only checked after a failed
-    # start, so the usual run doesn't pay for an extra ~2s bw call.
-    if [[ $(bw status | jq -r .status) == unauthenticated ]]; then
-        bw_login
-        bw_serve_socket && return
+    # one run at a time checks or starts the server, and the watchdog stops it
+    # only under this lock, so a server can't vanish right after a reuse check
+    exec {BW_LOCK}>"$BW_DIR/lock"
+    # bounded, so a stuck lock fails the run instead of hanging it; another run
+    # holds it at most for its bw login
+    flock -w 120 "$BW_LOCK" || die "another dot run has held $BW_DIR/lock for 2 minutes"
+    bw_used
+    if ! curl -fs "${BW_CURL[@]}" "$BW_BASE/status" >/dev/null 2>&1 && ! bw_serve; then
+        # bw serve refuses to start while logged out. Only checked after a
+        # failed start, so the usual run doesn't pay for an extra ~2s bw call.
+        [[ $(bw status | jq -r .status) == unauthenticated ]] && bw_login && bw_serve ||
+            die "bw serve didn't start on a unix socket: $(tail -n3 "$BW_DIR/log")"
     fi
-    die "bw serve didn't start on a unix socket: $(tail -n3 "$BW_DIR/log")"
+    exec {BW_LOCK}>&-
 }
 
-bw_serve_socket() {
+# Marks the server as used, which restarts its idle timer.
+bw_used() { : >"$BW_DIR/last"; }
+
+# Idle when unused for DOT_BW_IDLE seconds, or the mark is gone: when in doubt,
+# stop the server rather than keep the vault open.
+bw_idle() {
+    local used
+    used=$(stat -c %Y "$BW_DIR/last" 2>/dev/null) || return 0
+    (($(date +%s) - used >= DOT_BW_IDLE))
+}
+
+bw_serve() {
     rm -f "$BW_DIR/bw.sock"
-    bw serve --hostname "unix://$BW_DIR/bw.sock" >"$BW_DIR/log" 2>&1 &
+    # without the lock fd, which would otherwise keep the lock held forever
+    bw_watchdog </dev/null >"$BW_DIR/log" 2>&1 {BW_LOCK}>&- &
     BW_PID=$!
-    # bw serve rejects Host headers it doesn't expect, even on a socket
-    BW_CURL=(--unix-socket "$BW_DIR/bw.sock" -H "Host: localhost:8087")
-    BW_BASE=http://localhost
     bw_wait && return
     bw_kill
     return 1
+}
+
+# Runs bw serve in the background until it's idle, then stops it and removes
+# the socket. Ignores Ctrl-C and hangup, so closing the terminal or
+# interrupting dot leaves it running; bw serve inherits that.
+bw_watchdog() {
+    trap '' INT HUP
+    bw serve --hostname "unix://$BW_DIR/bw.sock" &
+    BW_SERVE_PID=$!
+    trap 'kill "$BW_SERVE_PID" 2>/dev/null; rm -f "$BW_DIR/bw.sock"' EXIT
+    trap exit TERM
+    local fd
+    while sleep 1 && kill -0 "$BW_SERVE_PID" 2>/dev/null; do
+        bw_idle || continue
+        exec {fd}>"$BW_DIR/lock"
+        flock "$fd"
+        # a run may have used it while this waited for the lock
+        bw_idle && break
+        exec {fd}>&-
+    done
 }
 
 # Wait up to ~15s for the server; fails early if it exited.
@@ -334,12 +386,9 @@ bw_kill() {
     wait "$BW_PID" 2>/dev/null || true
 }
 
-bw_stop() {
-    [[ -z ${BW_PID-} ]] || bw_kill
-    [[ -z ${BW_DIR-} ]] || rm -rf "$BW_DIR"
-    # a pull interrupted before its rename
-    [[ -z ${PULL_TMP-} ]] || rm -f "$PULL_TMP"
-}
+# The server keeps running (see bw_watchdog); only a pull interrupted before
+# its rename leaves something to clean up.
+on_exit() { [[ -z ${PULL_TMP-} ]] || rm -f "$PULL_TMP"; }
 
 # api <method> <path> [curl args...]: prints the response's .data, dies with
 # bitwarden's message on failure. Inside a pipeline or $(...), die only ends
@@ -347,6 +396,7 @@ bw_stop() {
 api() {
     local method=$1 path=$2 out
     shift 2
+    bw_used
     out=$(curl -sS "${BW_CURL[@]}" -X "$method" "$@" "$BW_BASE$path") ||
         die "request to bw serve failed: $method $path"
     jq -e '.success' >/dev/null 2>&1 <<<"$out" ||

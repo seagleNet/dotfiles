@@ -9,6 +9,9 @@ setup() {
     # the user's git config (signing, hooks, editor) stays out of the tests
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=true
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+    # never reuse the real, maybe unlocked, cached bw serve
+    export XDG_RUNTIME_DIR=$BATS_TEST_TMPDIR/run
+    mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     mkdir -p "$HOME/.config/dotfiles" "$HOME/bin"
     # a bug that gets past the checks must never reach the real vault
     printf '#!/bin/sh\necho "bw stub called" >&2\nexit 99\n' >"$HOME/bin/bw"
@@ -17,6 +20,11 @@ setup() {
     export PATH="$HOME/bin:$PATH"
     git init -q --bare "$DOT_DIR"
     dotfn write_hook
+}
+
+teardown() {
+    # fake bw serve processes a failed test left running
+    [[ ! -f $HOME/bw-started ]] || xargs kill <"$HOME/bw-started" 2>/dev/null || true
 }
 
 g() { git --git-dir="$DOT_DIR" --work-tree="$HOME" "$@"; }
@@ -151,6 +159,82 @@ secrets() { printf '%s\n' "$@" >"$HOME/.config/dotfiles/secrets"; }
         )
     done
     cmp "$HOME/.config/dotfiles/secrets" "$BATS_TEST_TMPDIR/before"
+}
+
+# --- cached bw serve ---
+
+# A fake `bw serve`: an unlocked, empty vault on the unix socket it's given,
+# logging its pid to ~/bw-started.
+fake_bw() {
+    cat >"$HOME/bin/bw" <<'EOF'
+#!/bin/bash
+[[ $1 == serve ]] || exit 99
+echo $$ >>"$HOME/bw-started"
+exec python3 -I -c '
+import json, socketserver, sys
+from http.server import BaseHTTPRequestHandler
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def reply(self):
+        data = {"template": {"status": "unlocked"}} if self.path == "/status" else {"data": []}
+        body = json.dumps({"success": True, "data": data}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    do_GET = do_POST = reply
+
+class Server(socketserver.UnixStreamServer):
+    def get_request(self):
+        return self.socket.accept()[0], ("local", 0)
+
+Server(sys.argv[1], Handler).serve_forever()
+' "${3#unix://}"
+EOF
+}
+
+bw_dir() { echo "$XDG_RUNTIME_DIR/dot-bw-$UID"; }
+
+@test "bw serve: reused by the next run, stopped once idle, then started again" {
+    fake_bw
+    export DOT_BW_IDLE=3
+    # timeout: a lock leaked to the server would hang the second run
+    run timeout 20 "$DOT" secrets status
+    [ "$status" -eq 0 ]
+    run timeout 20 "$DOT" secrets status
+    [ "$status" -eq 0 ]
+    [ "$(wc -l <"$HOME/bw-started")" -eq 1 ]
+    [ -S "$(bw_dir)/bw.sock" ]
+
+    local i
+    for ((i = 0; i < 100; i++)); do
+        [[ -S $(bw_dir)/bw.sock ]] || break
+        sleep 0.1
+    done
+    [ ! -S "$(bw_dir)/bw.sock" ]
+    ! kill -0 "$(cat "$HOME/bw-started")" 2>/dev/null
+
+    run timeout 20 "$DOT" secrets status
+    [ "$status" -eq 0 ]
+    [ "$(wc -l <"$HOME/bw-started")" -eq 2 ]
+}
+
+@test "bw serve: refuses a socket directory that isn't a private one of ours" {
+    fake_bw
+    mkdir "$BATS_TEST_TMPDIR/elsewhere"
+    ln -s "$BATS_TEST_TMPDIR/elsewhere" "$(bw_dir)"
+    run timeout 20 "$DOT" secrets status
+    [ "$status" -eq 1 ]
+    [[ $output == *"isn't a directory of yours"* ]]
+    [ ! -e "$HOME/bw-started" ]
+}
+
+@test "bw serve: invalid DOT_BW_IDLE is refused" {
+    fake_bw
+    DOT_BW_IDLE=0 run "$DOT" secrets status
+    [ "$status" -eq 1 ]
+    [[ $output == *"DOT_BW_IDLE"* ]]
 }
 
 # --- bootstrap ---
