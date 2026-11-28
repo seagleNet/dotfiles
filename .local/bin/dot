@@ -303,7 +303,8 @@ bw_start() {
     trap on_exit EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    mkdir -p -m 700 "$BW_DIR"
+    # 0700 from the start; when it exists already, the checks below decide
+    mkdir -m 700 "$BW_DIR" 2>/dev/null || true
     # without XDG_RUNTIME_DIR it's in /tmp, where another user could make it first
     [[ -d $BW_DIR && ! -L $BW_DIR && -O $BW_DIR ]] || die "$BW_DIR isn't a directory of yours"
     chmod 700 "$BW_DIR"
@@ -582,7 +583,7 @@ pull_secret() {
     # there's no sync history, so a differing local file may hold unpushed edits
     if [[ -f $path ]] && ! cmp -s "$tmp" "$path"; then
         cp -p "$path" "$path.dot-bak"
-        warn "~/${path#"$HOME"/} differed from bitwarden, previous version kept as ~/${path#"$HOME"/}.dot-bak"
+        warn "kept the previous ~/${path#"$HOME"/} as ~/${path#"$HOME"/}.dot-bak, it differed from bitwarden"
     fi
     mv "$tmp" "$path"
     PULL_TMP=
