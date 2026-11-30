@@ -14,7 +14,6 @@ end
 # missing directories are skipped, so this is safe to share across machines
 set -l gem_bins $HOME/.local/share/gem/ruby/*/bin
 fish_add_path -g \
-    $HOME/.opencode/bin \
     $HOME/.npm/bin \
     $HOME/.krew/bin \
     $HOME/.local/bin \

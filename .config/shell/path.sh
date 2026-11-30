@@ -10,7 +10,6 @@ for dir in \
     "$HOME/.local/bin" \
     "$HOME/.krew/bin" \
     "$HOME/.npm/bin" \
-    "$HOME/.opencode/bin" \
     "$HOME/bin"; do
     case ":$PATH:" in
         *":$dir:"*) ;;

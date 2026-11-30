@@ -3,14 +3,10 @@
 [[ $- != *i* ]] && return
 
 # default profile
-[[ -f /usr/share/defaults/etc/profile ]] && source /usr/share/defaults/etc/profile
 [[ -f "${HOME}/.bashrc_default" ]] && source "${HOME}/.bashrc_default"
 
 ## work profile
 [[ -f "${HOME}/.bashrc_work" ]] && source "${HOME}/.bashrc_work"
-
-## source sensible
-[[ -f "${HOME}/.local/bin/sensible.bash" ]] && source "${HOME}/.local/bin/sensible.bash"
 
 # don't put duplicate lines or lines starting with space in the history.
 # See bash(1) for more options
