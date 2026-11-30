@@ -5,7 +5,8 @@
 #   dot bootstrap [url]   clone the repo onto a fresh machine, install packages
 #                         and tools with `mise bootstrap`, then run setup
 #   dot setup             (re)apply machine setup: pre-commit hook, mise module
-#                         selection, fisher plugins, omarchy plugins, font and
+#                         selection, missing bootstrap packages, fisher
+#                         plugins, omarchy plugins, font and
 #                         starship config (preset + ~/.config/starship/personal.toml)
 #   dot ai-commit [git commit args...]
 #                         commit the staged changes with a message written by
@@ -131,20 +132,31 @@ select_mise_modules() {
 # Before `dot setup`, which needs fish and the font from it. mise from mise.run
 # lands in ~/.local/bin, which a fresh shell may not have on PATH yet.
 mise_bootstrap() {
+    info "installing packages and tools with mise bootstrap"
+    mise_tty bootstrap
+}
+
+# Packages added to [bootstrap.packages] since the machine was set up. Only
+# what's missing is installed; with nothing missing mise does nothing.
+mise_packages() {
+    info "installing missing packages from mise bootstrap"
+    mise_tty bootstrap packages apply
+}
+
+# Run `mise <args>` with stdin from the terminal: under `curl ... | bash` it's
+# the rest of this script, and mise asks for confirmation.
+mise_tty() {
     local mise
     mise=$(command -v mise || echo "$HOME/.local/bin/mise")
     if [[ ! -x $mise ]]; then
-        warn "mise isn't installed, install it and run 'mise bootstrap'"
+        warn "mise isn't installed, install it and run 'mise $*'"
         return
     fi
-    # stdin from the terminal: under `curl ... | bash` it's the rest of this
-    # script, and mise asks for confirmation
     if ! { : </dev/tty; } 2>/dev/null; then
-        warn "no terminal, run 'mise bootstrap' yourself"
+        warn "no terminal, run 'mise $*' yourself"
         return
     fi
-    info "installing packages and tools with mise bootstrap"
-    "$mise" bootstrap </dev/tty || warn "mise bootstrap failed, rerun it once fixed"
+    "$mise" "$@" </dev/tty || warn "mise $* failed, rerun it once fixed"
 }
 
 # Refuse commits whose added lines match the private denylist (regexes, one per
@@ -243,6 +255,7 @@ cmd_setup() {
     write_excludes
     write_hook
     select_mise_modules
+    mise_packages
     chmod 700 "$HOME/.ssh" 2>/dev/null || true
 
     # stdin from /dev/null: fisher reads plugin names from a non-tty stdin, which

@@ -85,7 +85,7 @@ dot add ~/.config/ghostty/config # start tracking a file
 dot commit -m "..." && dot push
 dot ai-commit                    # or let Claude write the message, opened for review
 dot pull                         # on other machines
-dot setup                        # after changing fish_plugins / plugin list / font
+dot setup                        # after changing bootstrap packages / fish_plugins / plugin list / font
 ```
 
 `dot ai-commit` (alias `aic`) sends the staged diff and the last 30 commit
