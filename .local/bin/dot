@@ -194,6 +194,7 @@ build_starship() {
     local personal="$HOME/.config/starship/personal.toml" out="$HOME/.config/starship.toml" tmp
     command -v starship >/dev/null && [[ -f $personal ]] || return 0
     tmp=$(mktemp "$out.XXXXXX")
+    # shellcheck disable=SC2016 # Python source, nothing for the shell to expand
     if starship preset nerd-font-symbols | python3 -I -c '
 import contextlib, io, json, sys, tomllib
 
@@ -332,8 +333,9 @@ bw_start() {
     if ! curl -fs "${BW_CURL[@]}" "$BW_BASE/status" >/dev/null 2>&1 && ! bw_serve; then
         # bw serve refuses to start while logged out. Only checked after a
         # failed start, so the usual run doesn't pay for an extra ~2s bw call.
-        [[ $(bw status | jq -r .status) == unauthenticated ]] && bw_login && bw_serve ||
+        if [[ $(bw status | jq -r .status) != unauthenticated ]] || ! { bw_login && bw_serve; }; then
             die "bw serve didn't start on a unix socket: $(tail -n3 "$BW_DIR/log")"
+        fi
     fi
     exec {BW_LOCK}>&-
 }
