@@ -865,7 +865,7 @@ EOF
 load_secrets
 
 # sourced (by ~/.config/dotfiles/dot.bats): only define the functions
-[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+[[ ${BASH_SOURCE[0]:-$0} == "$0" ]] || return 0
 
 case "${1:-}" in
     bootstrap)
