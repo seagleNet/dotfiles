@@ -1,5 +1,5 @@
 # PATH additions for sh/bash, sourced by ~/.profile and ~/.bashrc
-# (fish has the same list in config.fish). Missing directories are skipped and
+# (fish has the same list in conf.d/00-path.fish). Missing directories are skipped and
 # existing entries aren't added twice, so sourcing this more than once is fine.
 # Each directory is prepended, so the last one listed ends up first in PATH.
 for dir in \
