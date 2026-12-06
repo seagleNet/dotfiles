@@ -1,0 +1,4 @@
+#!/bin/bash
+# Tell running fish shells to reload the Omarchy fish theme.
+command -v fish >/dev/null && fish -c 'set -U __omarchy_theme_generation (date +%s%N)'
+exit 0
