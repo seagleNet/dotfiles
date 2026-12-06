@@ -26,10 +26,14 @@ whole pattern is gone, not just the reported line.
    A finding the user already answered with a fix is not open; check that the
    fix is in `HEAD` and that the pattern is gone everywhere else. Findings
    newer than the user's last reply are open.
-3. **Checklist.** Go through every item below for the whole plugin. For each
+3. **Their latest findings first.** Run the query under "Keeping the
+   checklist current" every time, not only when updating the checklist, and
+   check each pattern in it against this plugin: they apply patterns found in
+   one plugin to the next. Fold new ones into the checklist below.
+4. **Checklist.** Go through every item below for the whole plugin. For each
    hit, write it up as they would: severity, file:lines, the concrete failure
    (inputs/state → wrong outcome), the fix.
-4. **Fix and prove.** For each finding, fix it in the shared code, then add a
+5. **Fix and prove.** For each finding, fix it in the shared code, then add a
    test that injects the failure where the project can (bats with stubs in
    `tests/bin`, a directory or symlink in place of a file, `chmod 000`, a
    stalled stub). Tests run as root in CI containers, where permission tricks
@@ -38,7 +42,14 @@ whole pattern is gone, not just the reported line.
    runner: list the QML paths that need a live check (`omarchy restart shell`
    with the change copied into the installed plugin, then the log), and ask
    before touching the user's live session.
-5. **Report** the findings, what was fixed and tested, and what was only read.
+   **Then attack the fix** before calling it done: the reviewer's next round
+   looks for the next way the same property fails, so do that first. Name the
+   property ("every call ends by its deadline", "the checked binary is the one
+   run") and test each way around it, not only the reported one. For a
+   process wrapper, test every process in the chain (producer, reader, the
+   wrapper itself) when it hangs, when it exits but leaves a child holding the
+   pipe, when it ignores TERM, and when it is killed from outside.
+6. **Report** the findings, what was fixed and tested, and what was only read.
    Say plainly if nothing was found; don't pad.
 
 ## Checklist (from their findings, most common first)
@@ -55,7 +66,13 @@ whole pattern is gone, not just the reported line.
 - Races with Omarchy's own services: e.g. Omarchy's battery service runs
   `omarchy-powerprofiles-set` on shell start and on every power-source change,
   undoing a profile change made in the same second.
-- A timed-out wrapper's children are stopped too.
+- A timed-out wrapper's children are stopped too. The deadline wraps the
+  process the reader waits on (`timeout ... "$@" | head` leaves `head` waiting
+  on a child that kept the pipe), and ends in KILL to the whole group: `-k`
+  only escalates while timeout's own child lives, so a grandchild ignoring
+  TERM survives. Traps: `timeout -s KILL` kills itself with its group (wrap it
+  in a bash that reports the status), `bash -c` execs its last command (add
+  `; exit` after it), and GNU `head -c` holds output until N bytes or EOF.
 
 **Failures fail closed**
 - A failed read of state is an error, never "unset/default" when the default
@@ -72,8 +89,21 @@ whole pattern is gone, not just the reported line.
 - Only private locations: `$XDG_RUNTIME_DIR` after checking it is a directory,
   ours (`-O`), not a symlink, no group/other write. Never `/tmp` or a fallback
   to it.
-- Each state file: regular file, ours, not a symlink, else removed (not
+- Each state file: regular file, ours, not a symlink, else an error (not
   followed). Created with owner-only permissions where it matters.
+- **Every path component**, not just the last: a symlinked parent (`toggles`,
+  `hypr`, a config subdirectory) redirects writes and removals. Enter the
+  directory one real component at a time (`cd`, then relative paths) and
+  check it is ours and not group/other writable.
+- **Check, then open by name is a race**: an open that truncates (`>`,
+  `O_TRUNC`) or a reopen of a `mktemp` file by pathname can hit a file swapped
+  in after the check. Open without truncation (`>>`), and only reopen inside
+  a directory only we can write.
+- **Only touch files provably ours**: a file at a shared path (Omarchy's
+  toggles, `~/.config`) may be the user's. Mark what we write (a header line)
+  and leave anything without the mark alone, for writes and removal alike.
+- The path written is the path the consumer reads (`$XDG_STATE_HOME`,
+  `$XDG_CONFIG_HOME` before their defaults, as Omarchy resolves them).
 - Values read back are validated before use: never into Bash arithmetic,
   `eval`, a command line or a path without a strict regex first.
 
