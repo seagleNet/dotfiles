@@ -1,0 +1,9 @@
+# shellcheck shell=sh
+# Sourced by git-wip-* (dotfile so git completion skips it) — sets $remote and $user.
+# Env: WIP_REMOTE (default: origin), WIP_USER (default: git config wip.user,
+#      else full user.email, else $USER)
+# shellcheck disable=SC2034 # used by the scripts that source this
+remote=${WIP_REMOTE:-origin}
+user=${WIP_USER:-$(git config wip.user || git config user.email || true)}
+user=${user:-${USER:-$(id -un)}}
+user=$(printf %s "$user" | tr -c 'A-Za-z0-9._@+-' _)

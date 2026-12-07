@@ -1,16 +1,14 @@
 #!/bin/sh
 # git wip-drop — delete the wip ref for the current branch (remote + local copy).
-# Env: WIP_REMOTE (default: origin), WIP_USER (default: git config wip.user,
-#      else full user.email, else $USER)
+# Env: see .git-wip-lib.
 set -eu
-
-remote=${WIP_REMOTE:-origin}
-user=${WIP_USER:-$(git config wip.user || git config user.email || true)}
-user=${user:-${USER:-$(id -un)}}
-user=$(printf %s "$user" | tr -c 'A-Za-z0-9._@+-' _)
-branch=$(git symbolic-ref --short -q HEAD || echo detached)
+. "$(dirname "$(readlink -f "$0")")/.git-wip-lib"
+branch=$(git symbolic-ref --short -q HEAD) || {
+    echo "detached HEAD; check out a branch first" >&2
+    exit 1
+}
 ref="refs/wip/$user/$branch"
 
-git push -q "$remote" --delete "$ref"
 git update-ref -d "$ref" 2>/dev/null || true
+git push -q "$remote" --delete "$ref"
 echo "dropped $ref"

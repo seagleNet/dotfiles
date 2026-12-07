@@ -1,25 +1,24 @@
 #!/bin/sh
 # git wip-push — snapshot the working tree (tracked + untracked, minus ignored)
-# to a private ref refs/wip/<user>/<branch> on the remote.
+# to refs/wip/<user>/<branch> on the remote. Not a branch, so normal fetches skip
+# it, but anyone with read access to the remote can fetch it.
 # Your HEAD, index and working tree are left untouched.
-#
-# Env: WIP_REMOTE (default: origin), WIP_USER (default: git config wip.user,
-#      else full user.email, else $USER)
+# Env: see .git-wip-lib.
 set -eu
-
-remote=${WIP_REMOTE:-origin}
-user=${WIP_USER:-$(git config wip.user || git config user.email || true)}
-user=${user:-${USER:-$(id -un)}}
-user=$(printf %s "$user" | tr -c 'A-Za-z0-9._@+-' _)
-branch=$(git symbolic-ref --short -q HEAD || echo detached)
+. "$(dirname "$(readlink -f "$0")")/.git-wip-lib"
+branch=$(git symbolic-ref --short -q HEAD) || {
+    echo "detached HEAD; check out a branch first" >&2
+    exit 1
+}
 ref="refs/wip/$user/$branch"
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Build a tree from the worktree using a throwaway index
-idx=$(mktemp -u "${TMPDIR:-/tmp}/wip-index.XXXXXX")
+# Build a tree from the worktree using a throwaway copy of the index
+# (copy keeps stat info, so add -A only rehashes changed files)
+idx=$(git rev-parse --git-path "wip-index.$$")
 trap 'rm -f "$idx"' EXIT INT TERM
-GIT_INDEX_FILE=$idx git read-tree HEAD
+cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || GIT_INDEX_FILE=$idx git read-tree HEAD
 GIT_INDEX_FILE=$idx git add -A
 tree=$(GIT_INDEX_FILE=$idx git write-tree)
 
@@ -28,6 +27,8 @@ if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then
     exit 0
 fi
 
+GIT_INDEX_FILE=$idx git diff --cached --stat HEAD
 commit=$(git commit-tree "$tree" -p HEAD -m "wip from $(hostname) at $(date '+%F %T')")
+git update-ref --create-reflog -m wip-push "$ref" "$commit" # local copy: older snapshots stay in the reflog
 git push -f -q "$remote" "$commit:$ref"
 echo "pushed $ref -> $remote ($(git rev-parse --short "$commit"))"
