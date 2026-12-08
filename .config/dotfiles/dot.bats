@@ -359,6 +359,82 @@ assert c["battery"]["display"] == [{"threshold": 10, "style": "red"}]
     [ -z "$(find "$HOME/.config" -name 'starship.toml.*')" ]
 }
 
+# --- git hooks: rebuild generated files ---
+
+# A remote at $UP with one commit, checked out into $HOME. The hooks run
+# ~/.local/bin/dot, and an omarchy-theme-refresh stub counts its runs.
+remote_setup() {
+    UP=$BATS_TEST_TMPDIR/up
+    git init -q -b master "$UP"
+    up_commit a base
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$(realpath "$DOT")" "$HOME/.local/bin/dot"
+    printf '#!/bin/sh\necho run >>"$HOME/refreshed"\n' >"$HOME/bin/omarchy-theme-refresh"
+    chmod +x "$HOME/bin/omarchy-theme-refresh"
+    g remote add origin "$UP"
+    g fetch -q origin
+    g reset -q --hard origin/master
+    g branch -q --set-upstream-to=origin/master
+}
+
+# up_commit <file> <content>: commit a change on the remote
+up_commit() {
+    mkdir -p "$(dirname "$UP/$1")"
+    printf '%s\n' "$2" >"$UP/$1"
+    git -C "$UP" add "$1"
+    git -C "$UP" commit -qm "$1"
+}
+
+refreshes() { if [[ -f $HOME/refreshed ]]; then wc -l <"$HOME/refreshed"; else echo 0; fi; }
+
+TPL=.config/omarchy/themed/fish.theme.tpl
+
+@test "git hooks: fast-forward pull of a template refreshes the theme once" {
+    remote_setup
+    up_commit "$TPL" one
+    g pull -q --rebase
+    [ "$(refreshes)" -eq 1 ]
+}
+
+@test "git hooks: pull rebasing local commits refreshes the theme once" {
+    remote_setup
+    stage b local
+    g commit -qm local
+    up_commit "$TPL" one
+    g pull -q --rebase
+    [ "$(g log --format=%s -1)" = local ]
+    [ "$(refreshes)" -eq 1 ]
+}
+
+@test "git hooks: unrelated pull, amend and file checkout run nothing" {
+    remote_setup
+    up_commit a changed
+    g pull -q --rebase
+    stage b local
+    g commit -qm local
+    stage b amended
+    g commit -q --amend --no-edit
+    g checkout -q HEAD~1 -- a
+    [ "$(refreshes)" -eq 0 ]
+}
+
+@test "git hooks: switching to a branch with another template refreshes" {
+    remote_setup
+    up_commit "$TPL" one
+    g fetch -q origin
+    g checkout -q -b other origin/master
+    [ "$(refreshes)" -eq 1 ]
+}
+
+@test "git hooks: a missing command is skipped and the pull succeeds" {
+    remote_setup
+    rm "$HOME/bin/omarchy-theme-refresh"
+    up_commit "$TPL" one
+    run g pull -q --rebase
+    [ "$status" -eq 0 ]
+    [ -f "$HOME/$TPL" ]
+}
+
 # --- ai-commit ---
 
 @test "ai-commit: denylisted staged line never reaches claude" {

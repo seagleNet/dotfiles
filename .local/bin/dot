@@ -4,7 +4,7 @@
 #   dot <git args>        run git against the dotfiles repo (dot status, dot add, ...)
 #   dot bootstrap [url]   clone the repo onto a fresh machine, install packages
 #                         and tools with `mise bootstrap`, then run setup
-#   dot setup             (re)apply machine setup: pre-commit hook, mise module
+#   dot setup             (re)apply machine setup: git hooks, mise module
 #                         selection, missing bootstrap packages, fisher
 #                         plugins, omarchy plugins, font and
 #                         starship config (preset + ~/.config/starship/personal.toml)
@@ -183,6 +183,52 @@ esac
 exit 1
 EOF
     chmod +x "$DOT_DIR/hooks/pre-commit"
+
+    local name
+    for name in post-merge post-rewrite post-checkout; do
+        # shellcheck disable=SC2016 # expanded by the hook, not here
+        printf '#!/bin/sh\n# installed by `dot setup`\nexec "$HOME/.local/bin/dot" git-hook %s "$@"\n' \
+            "$name" >"$DOT_DIR/hooks/$name"
+        chmod +x "$DOT_DIR/hooks/$name"
+    done
+}
+
+# Files this machine builds from tracked ones, "<glob>|<command>" with globs
+# relative to ~. A commit can't rebuild them on the machines that pull it, so
+# the hooks above run the command when a pull or checkout changes a source.
+GENERATED=(
+    '.config/omarchy/themed/*|omarchy-theme-refresh'
+    '.config/starship/personal.toml|build_starship'
+)
+
+# dot git-hook <hook> [git's hook args...]: rebuild what the change touched.
+# Pulls end in post-merge (merge or fast-forward) or, when local commits are
+# rebased, in post-rewrite; the rebase's own checkout is left to the latter.
+cmd_git_hook() {
+    local from=ORIG_HEAD to=HEAD changed entry cmd f
+    case ${1:-} in
+        post-merge) ;;
+        post-rewrite) [[ ${2:-} == rebase ]] || return 0 ;;
+        post-checkout)
+            [[ ${4:-} == 1 && ! -d $DOT_DIR/rebase-merge && ! -d $DOT_DIR/rebase-apply ]] || return 0
+            from=$2 to=$3
+            ;;
+        *) die "unknown git hook '${1:-}'" ;;
+    esac
+    # a first checkout has no old commit to compare with: nothing to do
+    changed=$(g diff --name-only "$from" "$to" 2>/dev/null) || return 0
+    for entry in "${GENERATED[@]}"; do
+        cmd=${entry#*|}
+        while IFS= read -r f; do
+            # shellcheck disable=SC2053 # the right side is a glob
+            [[ $f == ${entry%%|*} ]] || continue
+            if type "$cmd" &>/dev/null; then
+                info "$f changed, running $cmd"
+                "$cmd" </dev/null || warn "$cmd failed, run it yourself"
+            fi
+            break
+        done <<<"$changed"
+    done
 }
 
 # ~/.config/starship.toml is generated: the nerd-font-symbols preset that ships
@@ -875,6 +921,10 @@ case "${1:-}" in
         cmd_bootstrap "$@"
         ;;
     setup) cmd_setup ;;
+    git-hook)
+        shift
+        cmd_git_hook "$@"
+        ;;
     ai-commit | aic)
         shift
         cmd_ai_commit "$@"
