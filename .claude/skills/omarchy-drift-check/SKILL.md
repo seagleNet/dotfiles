@@ -1,141 +1,133 @@
 ---
 name: omarchy-drift-check
-description: Audit an existing Omarchy install for drift from current Omarchy defaults — stale or leftover configs, new defaults that only reach fresh installs (packages like omarchy-splashd, Plain, Chrome; systemd-boot), retired defaults still installed (SDDM, Limine, old apps), services that differ from what the installer sets up, hook-dir hazards, dead links, launchers and MIME handlers for missing apps. Use whenever the user asks whether their Omarchy setup relies on old defaults, is out of date, differs from a fresh install, has leftovers after an update or boot-loader switch, or wants a "health check", "drift check", "audit" or "what changed since I installed" on their Omarchy machine — even if they only name one area (configs, services, boot, packages).
+description:
+  Check what the last Omarchy update changed and whether this machine picked it
+  up. Diffs the Omarchy packages from before the update against the installed
+  ones (new defaults, migrations, package lists, commands, keybindings, removed
+  features), compares each change with the user's own configs, plugins and
+  scripts, explains what each migration did here, and suggests new options worth
+  turning on. Use whenever the user asks for a "drift check", "health check",
+  "audit", "what changed in the last update", "what did the migrations do", "any
+  new defaults I should use", "did the update break or reset anything", or
+  whether their Omarchy setup is current — even if they only name one area
+  (configs, services, boot, packages).
 ---
 
 # Omarchy drift check
 
-Older Omarchy installs keep their install-day setup: updates run migrations,
-but a new default often lands only in the package list a _fresh_ install gets,
-and retired pieces are disabled rather than removed. This skill finds where
-this machine differs from a current fresh install, explains each difference,
-and fixes only what the user approves.
+Compare the state **before the last update** with the state **now**, and find
+where the two leave this machine behind or broken. The diff decides what to look
+at. Don't work from a fixed list of known issues: such lists go stale with every
+update.
 
 Read the `omarchy` skill's safety rules too: never edit `/usr/share/omarchy`,
 use `omarchy …` commands where they exist.
 
 ## 1. Gather
 
-Run the read-only scan (no sudo, ~20 s):
+Pass a new, empty directory in the scratchpad:
 
 ```bash
-scan=~/.claude/skills/omarchy-drift-check/scripts/drift-scan.sh
-$scan                 # everything
-$scan boot services   # only some sections
+~/.claude/skills/omarchy-drift-check/scripts/update-diff.sh <scratchpad>/drift
 ```
 
-Sections: `version configs hooks packages boot services etc shell home defaults`.
-Lines starting with `!` are findings; `ok:` means clean; `?` means it couldn't
-check (usually root needed).
+It is read-only and needs no sudo. It finds the last update that moved Omarchy
+in `/var/log/pacman.log`, unpacks the old and new packages from pacman's cache,
+and leaves in the work directory:
 
-Before judging anything, check memory for decisions the user already made
-(kept a plugin, kept a package, declined a change). A recorded choice is not
-a finding; at most mention it under "your choices".
+- `old/`, `new/`: the Omarchy packages before and after
+- `update.diff`: the full diff; `files`: the changed paths
+- `versions`: every package the update changed; `commits`: upstream commits
+
+`!` marks something to look at, `?` a check that couldn't run. If an old package
+is no longer cached, say the diff is incomplete. Don't guess at the rest.
+
+Check memory for decisions the user already made. A recorded choice is not a
+finding.
 
 ## 2. Interpret
 
-The scan over-reports on purpose. For each finding, work out which of these it is
-by reading the relevant file under `$OMARCHY_PATH` (`/usr/share/omarchy`):
-the migration, install script, or default it diverges from.
+Read the diff itself for every change that could reach this machine; a file name
+or commit title is not enough. For each, ask:
 
-- **Customization** (most `DIFFERS` in configs): fonts, gaps, layouts, a
-  dotfiles-generated file. Don't report it as a problem; say it's yours.
-- **Stale stock copy**: the user's file equals an _older_ default and has no
-  own edits (hook samples, comments-only diffs). Safe to refresh.
-- **Gap**: a new default that never arrived (missing base package, still on
-  Limine/Plymouth). Explain what the user would gain and what changes.
-- **Leftover**: something a migration replaced but didn't remove (SDDM, Limine
-  files after a switch, plugin symlinks after removing the plugin).
-- **Breakage**: failed units, launchers or handlers for missing programs,
-  dangling links that something still uses.
+1. **Does it apply here?** Skip other hardware (many migrations and install
+   scripts are for one laptop model) and apps that aren't installed.
+2. **Did it arrive?** A changed install script or package list only reaches
+   fresh installs unless a migration carries it over. Check the actual state.
+3. **Does it collide with something of the user's?** Look in `~/.config`
+   (Hyprland Lua, menu extension, hooks, `shell.json`), their plugins and
+   `~/.local/bin` for settings, commands, menu ids or values that changed or
+   went away.
+4. **Did it break anything?** Failed units, new errors in
+   `journalctl --user -b` from `omarchy-shell`, a running kernel that is gone.
 
-Known-benign noise — say so briefly, don't dwell:
+### Migrations
 
-- `MISSING` configs for apps that aren't installed (alacritty, kitty,
-  chrome-flags when Chrome is absent).
-- `btop.conf` differs because btop rewrites it; `hyprland-portals.conf` only
-  in line order.
-- `pacman -Qkk` "altered files" that are only Permission-denied sudoers files.
-- Modified `/etc` files listed under `etc` are mostly normal install edits
-  (fstab, passwd, ufw rules, locale.gen).
-- A `mimeapps.list` handler that is missing while another installed app
-  registers the same type: the system falls back to that app. The entry may be
-  right on the user's other machines if the file is in dotfiles.
-- Install-day packages that are just the user's picks (firefox,
-  obs-studio…): ask, don't assume.
+Read every migration the script lists, all of it, and say what it did **here**:
 
-Things that look removable but aren't:
+- Test its own conditions (hardware, installed packages, files). "Ran" only
+  means it was marked done; it may have exited at the first check.
+- If the conditions hold, check the result: the setting, link, package or unit
+  it was meant to change. Report before and after where that can be told.
+- `CHANGED after it ran here`: compare the two versions. If the new one would do
+  something different, the user is missing that change.
 
-- **chromium** when the default browser isn't Chromium-based and Chrome isn't
-  installed: Omarchy web apps run only in Chrome/Chromium.
-- **mpv** while `owe` (wallpaper engine) is installed.
-- **plymouth**: still draws the shutdown screen after the switch to omarchy-splashd.
-- Package-owned files in `/etc/limine-entry-tool.d/` (`omarchy-defaults.conf`,
-  `omarchy-uki.conf`) — `omarchy-settings` reinstalls them.
-- `sway`, `seatd`, `wlroots*`: the greetd login screen still uses them.
+### New options worth offering
 
-Verify before you claim. If a finding rests on how a script behaves, read the
-script (e.g. `omarchy-hook` only skips `*.sample`; `omarchy-boot-cmdline`
-branches on `omarchy-boot-backend`). When you were wrong earlier in the
-session or in memory, say so and correct the memory.
+Defaults and features the update added but left off or optional: the script's
+"new options", changed default values the user overrides, and new settings in the
+diff (style tokens, command flags). Pick the few that fit this user, judged by
+their hardware, installed apps, theme, bindings and recorded preferences. For
+each, say what they would gain, what it costs or replaces, and the exact command
+or menu path. Check that it works here first (for example with the feature's
+own status or doctor command). Name the obvious misses in one line.
+
+### Beyond the Omarchy packages
+
+- For packages whose first version number changed and that the user uses, check
+  that the command that runs is the new version. A copy in the user's home can
+  shadow the package (`type -a`, or `functions --details` in fish).
+- For each new `.pacnew`, find out who owns the live file's content. When it is
+  an Omarchy override, the `.pacnew` is only the upstream file and can go.
+
+Verify before you claim. Leave out problems that were there before the update,
+unless the update made them matter; at most one line for those.
 
 ## 3. Report
 
-Lead with the answer (is it current? what matters?), then group:
+Lead with the answer: versions before and after, and whether anything needs
+doing. Then group, leaving out empty groups:
 
-1. **Worth doing** — gaps and leftovers with a real effect, each with the
-   concrete change and its risk.
-2. **Harmless / tidy-up** — stale samples, dead links, unused files.
-3. **Your choices** — customizations and recorded decisions, one line each.
-4. **Already current** — a short list of what checked clean.
+1. **Needs attention**: each with the concrete change and its risk.
+2. **Tidy-up**: harmless leftovers from this update.
+3. **Migrations**: what each one that applies here changed; the rest in one
+   line.
+4. **Worth trying**: new options that fit this setup, with how to turn them on.
+5. **What's different now**: other changes the user will notice, one line each.
+6. **Doesn't apply here**: one line in total.
 
 Use exact paths. Offer fixes; don't apply them in the same turn as the report.
 
 ## 4. Fix (only what the user approves)
 
-- Look at a target before deleting it; prefer literal paths over variables in `rm`.
+- Look at a target before deleting it; prefer literal paths over variables in
+  `rm`.
 - Privileged work from an agent: `pkexec` with a reason set via
   `omarchy-shell -q omarchy.polkit expect "${cmd[*]}" "<why>"` right before it
-  (see the `omarchy` skill). For packages: `pkexec omarchy-pkg-drop …` /
-  `pkexec omarchy-pkg-add …`.
-- Commands the user must run themselves (interactive, password, boot changes):
-  give them fish-compatible, and say what each step does.
-- Verify after every fix (re-run the relevant scan section or check the state)
-  and report what actually happened.
+  (see the `omarchy` skill).
+- Commands the user must run themselves: fish-compatible, and say what each
+  step does.
+- Boot-chain changes: state the concrete failure modes and the recovery path
+  first, and make one change per reboot.
+- Verify after every fix and report what actually happened.
 
-Hard-won specifics:
+When a gap is Omarchy's own, search existing issues first and offer to draft a
+report with the `omarchy-contribute` skill. Save lasting facts (user decisions,
+upstream issue numbers, corrections) to memory, not to this file.
 
-- **`omarchy refresh config` on anything in `hooks/`** leaves
-  `<file>.sample.bak.<ts>`, which `omarchy-hook` executes. Delete those backups
-  immediately (or copy the default over instead of refreshing).
-- **Boot-chain changes** (splash, initramfs, boot loader): state concrete
-  failure modes and the recovery path first. Suggest one change per reboot so a
-  failure is attributable (install omarchy-splashd → reboot → then switch).
-- **Limine → systemd-boot**: run `omarchy-boot-switch` (the `omarchy boot
-switch` route with no arguments only prints help). Never `install` — that's
-  for fresh roots and skips the trial boot. It takes two reboots to reach
-  `active`; `revert` works only before that. Snapshots from before the switch
-  are deleted when it finishes — have the user check them first, and confirm a
-  fresh snapshot afterwards (`sudo snapper -c root list`). After `active`,
-  remove unowned Limine leftovers (`/etc/default/limine`, unowned
-  `limine-entry-tool.d/*.conf` once their values are in `/etc/cmdline.d/`,
-  dangling `limine-snapper-*` links, then `systemctl daemon-reload`).
-- **Monitor plugins**: if a plugin owns `monitors.lua`, Omarchy's `SUPER + -`
-  scaling key (bound by keycode, so it survives a plugin's unbind on non-US
-  layouts) writes `~/.local/state/omarchy/monitors/settings`, which overrides
-  the plugin on reload. Deleting that file + `hyprctl reload` hands control back.
-- New bar widgets that are hidden on this hardware (e.g. `omarchy.camera`
-  without a matching tuning) are harmless to add; `disabledPlugins` in
-  `shell.json` keeps future migrations from placing a widget.
+## Full audit (only when asked)
 
-## 5. Upstream
-
-When a gap is Omarchy's own (a migration that never delivers a new default, a
-leftover a migration should remove), search existing issues first and offer to
-draft a report with the `omarchy-contribute` skill. Known reports:
-
-- omacom/omarchy#22127: omarchy-splashd never reaches older installs.
-- omacom/omarchy#22101: the splash-hold 20 s timeout message.
-
-Save what you learned — user decisions, upstream issue numbers, corrections —
-to memory so the next check starts from it.
+`scripts/drift-scan.sh [section...]` compares the whole install with a fresh one
+instead of with the previous version. Run it only when the user asks for that
+comparison. It over-reports, and parts of it may be outdated: check each finding
+against the current files in `/usr/share/omarchy`.
